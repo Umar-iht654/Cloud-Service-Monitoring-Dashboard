@@ -4,6 +4,7 @@ import { getApiErrorMessage } from "../api/client";
 import { deleteService } from "../api/services";
 import { AlertHistory } from "../components/alerts/AlertHistory";
 import { AuthRequiredLink } from "../components/auth/AuthRequiredLink";
+import { IncidentList } from "../components/incidents/IncidentList";
 import { HealthCheckTable } from "../components/services/HealthCheckTable";
 import { ResponseTimeChart } from "../components/services/ResponseTimeChart";
 import { ServiceDetailSkeleton } from "../components/services/ServiceDetailSkeleton";
@@ -19,7 +20,7 @@ import { StatusBadge } from "../components/ui/StatusBadge";
 import { useAuth } from "../context/AuthContext";
 import { useAuthPrompt } from "../context/AuthPromptContext";
 import { useMonitoringReadSource } from "../hooks/useMonitoringReadSource";
-import type { Alert, HealthCheck, Service, ServiceSummary } from "../types/api";
+import type { Alert, HealthCheck, Incident, Service, ServiceSummary } from "../types/api";
 import {
   formatDateTime,
   formatMilliseconds,
@@ -38,6 +39,9 @@ export function ServiceDetailPage() {
   const [summary, setSummary] = useState<ServiceSummary | null>(null);
   const [healthChecks, setHealthChecks] = useState<HealthCheck[]>([]);
   const [alerts, setAlerts] = useState<Alert[]>([]);
+  const [incidents, setIncidents] = useState<Incident[]>([]);
+  const [activeIncidentCount, setActiveIncidentCount] = useState(0);
+  const [incidentsReceivedAt, setIncidentsReceivedAt] = useState(() => Date.now());
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -47,6 +51,7 @@ export function ServiceDetailPage() {
   const [summaryError, setSummaryError] = useState("");
   const [checksError, setChecksError] = useState("");
   const [alertsError, setAlertsError] = useState("");
+  const [incidentsError, setIncidentsError] = useState("");
   const requestVersion = useRef(0);
   const deleteCancelRef = useRef<HTMLButtonElement>(null);
   const deleteTriggerRef = useRef<HTMLButtonElement>(null);
@@ -74,15 +79,18 @@ export function ServiceDetailPage() {
     setSummaryError("");
     setChecksError("");
     setAlertsError("");
+    setIncidentsError("");
 
     try {
-      const [serviceResult, summaryResult, checksResult, alertsResult] =
+      const [serviceResult, summaryResult, checksResult, alertsResult, incidentsResult] =
         await Promise.allSettled([
           monitoringReadSource.getService(id),
           monitoringReadSource.getServiceSummary(id),
-          // The table shows 25 by default and lets the user reveal the rest.
-          monitoringReadSource.getHealthChecks(id, 100),
-          monitoringReadSource.getServiceAlerts(id, 8),
+          // The table shows 10 by default and "Show more" reveals up to 50; the chart uses the latest 25.
+          monitoringReadSource.getHealthChecks(id, 50),
+          // Previews stay short; "View all" links lead to the full pages.
+          monitoringReadSource.getServiceAlerts(id, 5),
+          monitoringReadSource.getServiceIncidents(id, "all", 5),
         ]);
       if (currentRequest !== requestVersion.current) return;
 
@@ -133,6 +141,20 @@ export function ServiceDetailPage() {
           ),
         );
         refreshIssues.push("Alert history could not be updated.");
+      }
+
+      if (incidentsResult.status === "fulfilled") {
+        setIncidents(incidentsResult.value.incidents);
+        setActiveIncidentCount(incidentsResult.value.active_count);
+        setIncidentsReceivedAt(Date.now());
+      } else {
+        setIncidentsError(
+          getApiErrorMessage(
+            incidentsResult.reason,
+            "Incident history is temporarily unavailable.",
+          ),
+        );
+        refreshIssues.push("Incident history could not be updated.");
       }
 
       if (silent && refreshIssues.length > 0) {
@@ -422,6 +444,46 @@ export function ServiceDetailPage() {
         )}
       </section>
 
+      <section className="premium-panel mt-5 rounded-3xl p-5 sm:p-6" aria-labelledby="service-incidents-title">
+        <div className="mb-5 flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h2 id="service-incidents-title" className="text-lg font-semibold text-slate-950">Incidents</h2>
+              {activeIncidentCount > 0 && (
+                <span className="rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-xs font-semibold text-rose-700">
+                  {activeIncidentCount} active
+                </span>
+              )}
+            </div>
+            <p className="mt-1 text-sm text-slate-500">
+              Outages for this service, from the first failed check until recovery.
+            </p>
+          </div>
+          <Link
+            to="/incidents"
+            className="mt-2 text-sm font-semibold text-cyan-700 transition hover:text-cyan-900 sm:mt-0"
+          >
+            View all incidents
+          </Link>
+        </div>
+        {incidentsError && incidents.length === 0 ? (
+          <ErrorState
+            title="Incident history unavailable"
+            message={incidentsError}
+            onRetry={() => void loadService(true)}
+          />
+        ) : (
+          <IncidentList
+            incidents={incidents}
+            receivedAt={incidentsReceivedAt}
+            showService={false}
+            ariaLabel="Service incidents"
+            emptyTitle="No incidents for this service"
+            emptyMessage="This service has not had an outage since incident tracking began."
+          />
+        )}
+      </section>
+
       <section className="premium-panel mt-5 rounded-3xl p-5 sm:p-6">
         <div className="mb-5 flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
           <div>
@@ -497,7 +559,8 @@ export function ServiceDetailPage() {
             </h2>
             <p id="delete-service-description" className="mt-2 text-sm leading-6 text-slate-600">
               This permanently removes the service, its complete health-check
-              history, and its alert history. This action cannot be undone.
+              history, its incident history, and its alert history. This action
+              cannot be undone.
             </p>
             <div className="mt-7 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
               <button

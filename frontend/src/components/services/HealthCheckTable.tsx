@@ -4,10 +4,10 @@ import { formatDateTime, formatMilliseconds } from "../../utils/formatters";
 import { StatusBadge } from "../ui/StatusBadge";
 
 // This keeps the table readable while still showing a useful default history window.
-const INITIAL_VISIBLE_CHECKS = 25;
+const INITIAL_VISIBLE_CHECKS = 10;
 
-// The service page can load more history without rendering every row immediately.
-const MAX_VISIBLE_CHECKS = 100;
+// "Show more" reveals at most the 50 most recent checks.
+const MAX_VISIBLE_CHECKS = 50;
 
 const checkToneClasses: Record<HealthCheck["status"], { card: string; row: string }> = {
   online: {

@@ -137,3 +137,10 @@ export const CloseIcon = (props: IconProps) => (
     <path d="M6 6l12 12M18 6L6 18" />
   </IconBase>
 );
+
+export const IncidentIcon = (props: IconProps) => (
+  <IconBase {...props}>
+    <path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z" />
+    <path d="M12 8v4.5M12 16h.01" />
+  </IconBase>
+);

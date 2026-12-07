@@ -5,6 +5,7 @@ import { AuthRequiredLink } from "../components/auth/AuthRequiredLink";
 import { DemoBanner, SampleDataBadge } from "../components/auth/DemoWorkspace";
 import { DashboardSkeleton } from "../components/dashboard/DashboardSkeleton";
 import { EmptyServices } from "../components/dashboard/EmptyServices";
+import { ActiveIncidentsCard } from "../components/incidents/ActiveIncidentsCard";
 import { SummaryCard } from "../components/dashboard/SummaryCard";
 import { LightRays } from "../components/effects/LightRays";
 import { ServiceCard } from "../components/services/ServiceCard";
@@ -20,7 +21,7 @@ import {
 } from "../components/ui/Icons";
 import { useMonitoringReadSource } from "../hooks/useMonitoringReadSource";
 import { useAuth } from "../context/AuthContext";
-import type { DashboardSummary, Service, ServiceSummary } from "../types/api";
+import type { DashboardSummary, Incident, Service, ServiceSummary } from "../types/api";
 import { formatDateTime, formatMilliseconds, formatPercentage } from "../utils/formatters";
 
 export function DashboardPage() {
@@ -43,6 +44,9 @@ export function DashboardPage() {
   const [serviceSummaries, setServiceSummaries] = useState<Record<number, ServiceSummary>>({});
   const [serviceSummaryErrors, setServiceSummaryErrors] = useState<Record<number, true>>({});
   const [serviceSummaryLoading, setServiceSummaryLoading] = useState<Record<number, true>>({});
+  const [activeIncidents, setActiveIncidents] = useState<Incident[]>([]);
+  const [incidentsReceivedAt, setIncidentsReceivedAt] = useState(() => Date.now());
+  const [incidentsError, setIncidentsError] = useState("");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
@@ -60,9 +64,13 @@ export function DashboardPage() {
     }
 
     try {
-      const [summaryResponse, servicesResponse] = await Promise.all([
+      const [summaryResponse, servicesResponse, incidentsResult] = await Promise.all([
         monitoringReadSource.getDashboardSummary(),
         monitoringReadSource.getServices(),
+        // Incident details are supplementary, so a failure here must not hide the dashboard.
+        Promise.allSettled([monitoringReadSource.getIncidents("active", 3)]).then(
+          ([result]) => result,
+        ),
       ]);
 
       const nextServices = servicesResponse.services;
@@ -70,6 +78,16 @@ export function DashboardPage() {
 
       setSummary(summaryResponse.summary);
       setServices(nextServices);
+      if (incidentsResult.status === "fulfilled") {
+        setActiveIncidents(incidentsResult.value.incidents);
+        setIncidentsReceivedAt(Date.now());
+        setIncidentsError("");
+      } else {
+        // Keep the previous list on a failed refresh so the card does not flicker empty.
+        setIncidentsError(
+          getApiErrorMessage(incidentsResult.reason, "Unable to load active incidents."),
+        );
+      }
       setServiceSummaryErrors({});
       setServiceSummaryLoading(
         Object.fromEntries(nextServices.map((service) => [service.id, true])),
@@ -268,6 +286,13 @@ export function DashboardPage() {
               tone="slate"
             />
           </section>
+
+          <ActiveIncidentsCard
+            activeCount={summary?.active_incidents ?? activeIncidents.length}
+            incidents={activeIncidents}
+            receivedAt={incidentsReceivedAt}
+            error={incidentsError}
+          />
 
           <section className="telemetry-strip mt-5 grid overflow-hidden rounded-2xl md:grid-cols-2">
             <div className="px-5 py-4 md:border-r md:border-slate-200/80">

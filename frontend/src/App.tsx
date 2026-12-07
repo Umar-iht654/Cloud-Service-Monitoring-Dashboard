@@ -26,6 +26,9 @@ const ServiceDetailPage = lazy(() =>
 const AlertsPage = lazy(() =>
   import("./pages/AlertsPage").then((module) => ({ default: module.AlertsPage })),
 );
+const IncidentsPage = lazy(() =>
+  import("./pages/IncidentsPage").then((module) => ({ default: module.IncidentsPage })),
+);
 const ReportsPage = lazy(() =>
   import("./pages/ReportsPage").then((module) => ({ default: module.ReportsPage })),
 );
@@ -51,6 +54,8 @@ function RouteMetadata() {
               ? "Add service"
               : normalizedPathname === "/alerts"
                 ? "Alert history"
+              : normalizedPathname === "/incidents"
+                ? "Incidents"
                 : normalizedPathname === "/reports"
                   ? "Monitoring reports"
                 : /^\/services\/[^/]+(?:\/[^/]+)?\/edit$/.test(normalizedPathname)
@@ -83,6 +88,7 @@ function App() {
                 <Route path="/services/:id/:slug" element={<ServiceDetailPage />} />
                 <Route path="/services/:id" element={<ServiceDetailPage />} />
                 <Route path="/alerts" element={<AlertsPage />} />
+                <Route path="/incidents" element={<IncidentsPage />} />
                 <Route path="/reports" element={<ReportsPage />} />
               </Route>
 
