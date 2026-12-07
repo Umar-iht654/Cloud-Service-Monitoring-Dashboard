@@ -43,6 +43,7 @@ func Migrate(db *gorm.DB) {
 		&models.HealthCheck{},
 
 		// This creates or updates the alerts table.
+		&models.Incident{},
 		&models.Alert{},
 
 		// This creates or updates the hourly service summaries table.

@@ -24,12 +24,12 @@ func NewAlertHandler(db *gorm.DB) *AlertHandler {
 	}
 }
 
-// getAlertLimit reads and validates the optional limit query parameter.
-func getAlertLimit(c *gin.Context) int {
-	// This sets a safe default number of alerts to return.
+// getListLimit reads and validates the optional limit query parameter for list endpoints.
+func getListLimit(c *gin.Context) int {
+	// This sets a safe default number of items to return.
 	limit := 50
 
-	// This reads the optional limit query parameter.
+	// This reads the optional limit query parameter for list endpoints.
 	limitQuery := c.Query("limit")
 
 	// This checks whether the limit query parameter was provided.
@@ -47,7 +47,7 @@ func getAlertLimit(c *gin.Context) int {
 		return limit
 	}
 
-	// This prevents users from requesting too many alerts at once.
+	// This prevents users from requesting too many items at once.
 	if parsedLimit > 200 {
 		// This caps the maximum result size.
 		return 200
@@ -74,7 +74,7 @@ func (h *AlertHandler) GetAlerts(c *gin.Context) {
 	}
 
 	// This gets the validated alert limit.
-	limit := getAlertLimit(c)
+	limit := getListLimit(c)
 
 	// This creates a slice to store the alerts loaded from the database.
 	var alerts []models.Alert
@@ -153,7 +153,7 @@ func (h *AlertHandler) GetServiceAlerts(c *gin.Context) {
 	}
 
 	// This gets the validated alert limit.
-	limit := getAlertLimit(c)
+	limit := getListLimit(c)
 
 	// This creates a slice to store the alerts loaded from the database.
 	var alerts []models.Alert

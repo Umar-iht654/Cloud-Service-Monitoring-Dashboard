@@ -149,7 +149,7 @@ func newHealthCheckerTestDB(t *testing.T) *gorm.DB {
 		t.Fatalf("failed to open test database: %v", err)
 	}
 
-	if err := db.AutoMigrate(&models.User{}, &models.Service{}, &models.HealthCheck{}, &models.Alert{}); err != nil {
+	if err := db.AutoMigrate(&models.User{}, &models.Service{}, &models.HealthCheck{}, &models.Incident{}, &models.Alert{}); err != nil {
 		t.Fatalf("failed to migrate test database: %v", err)
 	}
 

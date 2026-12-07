@@ -16,6 +16,9 @@ type Service struct {
 	// Alerts stores alert records created for this service.
 	Alerts []Alert `gorm:"constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"alerts,omitempty"`
 
+	// Incidents stores outage records created for this service.
+	Incidents []Incident `gorm:"constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"incidents,omitempty"`
+
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }

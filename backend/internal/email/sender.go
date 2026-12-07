@@ -272,6 +272,172 @@ func (s *Sender) SendDowntimeAlertEmail(toEmail string, serviceName string, serv
 	return nil
 }
 
+// SendRecoveryEmail sends or safely skips a notification that a service has recovered from an incident.
+func (s *Sender) SendRecoveryEmail(toEmail string, serviceName string, serviceURL string, startedAt time.Time, resolvedAt time.Time) error {
+	// This calculates a human-readable downtime such as "12m" or "1h 5m".
+	downtime := FormatDowntime(resolvedAt.Sub(startedAt))
+
+	// This checks whether SMTP is configured.
+	if !s.IsConfigured() {
+		// This logs the email that would have been sent during local development.
+		log.Printf(
+			"SMTP is not configured. Skipping recovery email to %s. Service: %s. URL: %s. Downtime: %s.",
+			toEmail,
+			serviceName,
+			serviceURL,
+			downtime,
+		)
+
+		// This returns nil because skipping email locally is expected behaviour.
+		return nil
+	}
+
+	// This creates the email subject.
+	subject := fmt.Sprintf("Service recovered: %s (down for %s)", serviceName, downtime)
+
+	// This escapes dynamic values before placing them into HTML.
+	const timeLayout = "Mon, 02 Jan 2006 15:04:05 MST"
+	safeServiceName := html.EscapeString(serviceName)
+	safeServiceURL := html.EscapeString(serviceURL)
+	safeDowntime := html.EscapeString(downtime)
+	safeStartedAt := html.EscapeString(startedAt.Format(timeLayout))
+	safeResolvedAt := html.EscapeString(resolvedAt.Format(timeLayout))
+
+	// This creates the HTML email body.
+	body := fmt.Sprintf(`
+<!doctype html>
+<html>
+  <body style="margin:0; padding:0; background:#f4f7fb; font-family:Arial, Helvetica, sans-serif; color:#1f2937;">
+    <table role="presentation" width="100%%" cellspacing="0" cellpadding="0" style="background:#f4f7fb; padding:32px 16px;">
+      <tr>
+        <td align="center">
+          <table role="presentation" width="100%%" cellspacing="0" cellpadding="0" style="max-width:600px; background:#ffffff; border-radius:16px; overflow:hidden; border:1px solid #e5e7eb;">
+            <tr>
+              <td style="padding:28px 32px; background:#166534;">
+                <p style="margin:0 0 8px; color:#bbf7d0; font-size:13px; font-weight:700; letter-spacing:0.04em; text-transform:uppercase;">
+                  Incident resolved
+                </p>
+                <h1 style="margin:0; color:#ffffff; font-size:22px; line-height:1.3;">
+                  %s recovered after %s
+                </h1>
+              </td>
+            </tr>
+
+            <tr>
+              <td style="padding:32px;">
+                <p style="margin:0 0 20px; font-size:15px; line-height:1.6; color:#4b5563;">
+                  StatusWatch detected that your service is passing its health check again, so the incident has been marked as resolved.
+                </p>
+
+                <table role="presentation" width="100%%" cellspacing="0" cellpadding="0" style="border-collapse:collapse; margin:0 0 24px;">
+                  <tr>
+                    <td style="padding:12px 0; border-bottom:1px solid #e5e7eb; width:140px; color:#6b7280; font-size:14px;">
+                      Service
+                    </td>
+                    <td style="padding:12px 0; border-bottom:1px solid #e5e7eb; font-size:14px; font-weight:700;">
+                      %s
+                    </td>
+                  </tr>
+                  <tr>
+                    <td style="padding:12px 0; border-bottom:1px solid #e5e7eb; color:#6b7280; font-size:14px;">
+                      URL
+                    </td>
+                    <td style="padding:12px 0; border-bottom:1px solid #e5e7eb; font-size:14px; word-break:break-all;">
+                      <a href="%s" style="color:#0891b2;">%s</a>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td style="padding:12px 0; border-bottom:1px solid #e5e7eb; color:#6b7280; font-size:14px;">
+                      Downtime
+                    </td>
+                    <td style="padding:12px 0; border-bottom:1px solid #e5e7eb; font-size:14px; font-weight:700;">
+                      %s
+                    </td>
+                  </tr>
+                  <tr>
+                    <td style="padding:12px 0; border-bottom:1px solid #e5e7eb; color:#6b7280; font-size:14px;">
+                      Went down
+                    </td>
+                    <td style="padding:12px 0; border-bottom:1px solid #e5e7eb; font-size:14px;">
+                      %s
+                    </td>
+                  </tr>
+                  <tr>
+                    <td style="padding:12px 0; color:#6b7280; font-size:14px;">
+                      Recovered
+                    </td>
+                    <td style="padding:12px 0; font-size:14px;">
+                      %s
+                    </td>
+                  </tr>
+                </table>
+
+                <div style="padding:14px 16px; background:#f0fdf4; border:1px solid #bbf7d0; border-radius:12px;">
+                  <p style="margin:0; font-size:13px; line-height:1.6; color:#14532d;">
+                    The full incident timeline is available on the Incidents page in your dashboard.
+                  </p>
+                </div>
+              </td>
+            </tr>
+          </table>
+
+          <p style="margin:18px 0 0; font-size:12px; color:#94a3b8;">
+            StatusWatch · Automated recovery notification
+          </p>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>
+`, safeServiceName, safeDowntime, safeServiceName, safeServiceURL, safeServiceURL, safeDowntime, safeStartedAt, safeResolvedAt)
+
+	// This sends the HTML email.
+	if err := s.sendHTMLEmail(toEmail, subject, body); err != nil {
+		// This returns the error so the caller can log it without crashing the worker.
+		return err
+	}
+
+	// This logs that the email was sent successfully.
+	log.Printf("Sent recovery email to %s for service %s", toEmail, serviceName)
+
+	return nil
+}
+
+// FormatDowntime turns a duration into a short human-readable string such as "45s", "12m", "1h 5m" or "2d 3h".
+func FormatDowntime(duration time.Duration) string {
+	// This treats negative durations as zero so clock skew never produces odd output.
+	if duration < 0 {
+		duration = 0
+	}
+
+	totalSeconds := int64(duration / time.Second)
+	days := totalSeconds / 86400
+	hours := (totalSeconds % 86400) / 3600
+	minutes := (totalSeconds % 3600) / 60
+	seconds := totalSeconds % 60
+
+	// This shows at most the two most significant units to keep the text short.
+	switch {
+	case days > 0:
+		return joinDowntimeUnits(days, "d", hours, "h")
+	case hours > 0:
+		return joinDowntimeUnits(hours, "h", minutes, "m")
+	case minutes > 0:
+		return joinDowntimeUnits(minutes, "m", seconds, "s")
+	default:
+		return fmt.Sprintf("%ds", seconds)
+	}
+}
+
+// joinDowntimeUnits formats a major unit and drops the minor unit when it is zero.
+func joinDowntimeUnits(major int64, majorUnit string, minor int64, minorUnit string) string {
+	if minor == 0 {
+		return fmt.Sprintf("%d%s", major, majorUnit)
+	}
+
+	return fmt.Sprintf("%d%s %d%s", major, majorUnit, minor, minorUnit)
+}
+
 // sendHTMLEmail sends an HTML email through the configured SMTP server.
 func (s *Sender) sendHTMLEmail(toEmail string, subject string, body string) error {
 	// This removes newline characters from headers to reduce header injection risk.

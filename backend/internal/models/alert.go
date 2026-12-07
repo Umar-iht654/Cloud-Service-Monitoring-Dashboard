@@ -16,6 +16,9 @@ type Alert struct {
 	// HealthCheckID optionally links the alert to the health check that triggered it.
 	HealthCheckID *uint `gorm:"index" json:"health_check_id,omitempty"`
 
+	// IncidentID optionally links the alert to the incident it belongs to.
+	IncidentID *uint `gorm:"index" json:"incident_id,omitempty"`
+
 	// Type stores the kind of alert, such as service_down.
 	Type string `gorm:"size:50;not null;index" json:"type"`
 
@@ -39,4 +42,7 @@ type Alert struct {
 
 	// HealthCheck allows GORM to understand the health check relationship, but we do not return it in JSON.
 	HealthCheck HealthCheck `gorm:"constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"-"`
+
+	// Incident allows GORM to understand the incident relationship, but we do not return it in JSON.
+	Incident *Incident `gorm:"constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"-"`
 }
