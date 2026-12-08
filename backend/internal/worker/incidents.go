@@ -36,12 +36,14 @@ func isRecoveredStatus(status string) bool {
 func syncIncident(tx *gorm.DB, service models.Service, healthCheck models.HealthCheck) (incidentChange, error) {
 	// This loads the service's open incident from the database rather than trusting a cached status,
 	// so the lifecycle corrects itself even if a previous run stopped half way through an outage.
+	// Find with Limit(1) is used instead of First because having no active incident is the normal case
+	// for a healthy service, and First would log it as a "record not found" error on every check.
 	var active models.Incident
-	err := tx.Where("service_id = ? AND status = ?", service.ID, models.IncidentStatusActive).First(&active).Error
-	hasActive := err == nil
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		return incidentChange{}, fmt.Errorf("failed to load active incident: %w", err)
+	result := tx.Where("service_id = ? AND status = ?", service.ID, models.IncidentStatusActive).Limit(1).Find(&active)
+	if result.Error != nil {
+		return incidentChange{}, fmt.Errorf("failed to load active incident: %w", result.Error)
 	}
+	hasActive := result.RowsAffected > 0
 
 	switch {
 	case healthCheck.Status == "down" && !hasActive:
