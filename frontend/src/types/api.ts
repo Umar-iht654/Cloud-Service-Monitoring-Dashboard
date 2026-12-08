@@ -185,10 +185,6 @@ export interface ServiceIncidentsResponse extends IncidentsResponse {
   service_id: number;
 }
 
-export interface IncidentResponse {
-  incident: Incident;
-}
-
 export type ReportRange = "7d" | "30d" | "90d";
 
 export interface OverviewServiceReport {

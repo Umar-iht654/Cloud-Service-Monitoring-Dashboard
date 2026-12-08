@@ -1,7 +1,6 @@
 package main
 
 import (
-	"log"
 	"net/http"
 	"time"
 
@@ -55,12 +54,6 @@ func main() {
 
 	// This creates the incident handler and gives it database access.
 	incidentHandler := handlers.NewIncidentHandler(db)
-
-	// This opens incidents for services that were already down before incident tracking started.
-	// It runs before the health checker starts so the two never race on the same service.
-	if err := worker.BackfillActiveIncidents(db); err != nil {
-		log.Println("Failed to backfill active incidents:", err)
-	}
 
 	// This creates the background health checker and gives it database and email sender access.
 	healthChecker := worker.NewHealthChecker(db, emailSender)

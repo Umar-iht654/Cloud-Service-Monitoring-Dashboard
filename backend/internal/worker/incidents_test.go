@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -388,6 +389,7 @@ func TestRetentionCleanupKeepsIncidentsAndUnlinksOldChecks(t *testing.T) {
 	if err := db.Create(&incident).Error; err != nil {
 		t.Fatalf("failed to create incident: %v", err)
 	}
+	updatedBefore := incident.UpdatedAt
 
 	NewHealthCheckRetentionCleaner(db, 30, 24).RunOnce()
 
@@ -406,7 +408,72 @@ func TestRetentionCleanupKeepsIncidentsAndUnlinksOldChecks(t *testing.T) {
 	if kept.StartHealthCheckID != nil || kept.ResolveHealthCheckID != nil {
 		t.Fatalf("expected old check references to be cleared, got start=%v resolve=%v", kept.StartHealthCheckID, kept.ResolveHealthCheckID)
 	}
+	if !kept.UpdatedAt.Equal(updatedBefore) {
+		t.Fatalf("expected retention cleanup not to touch updated_at, was %v now %v", updatedBefore, kept.UpdatedAt)
+	}
 	if kept.Duration(time.Now()) != 5*time.Minute {
 		t.Fatalf("expected duration to be preserved, got %v", kept.Duration(time.Now()))
+	}
+}
+
+func TestAlertFollowsIncidentEvenWhenCachedStatusIsAlreadyDown(t *testing.T) {
+	db := newHealthCheckerTestDB(t)
+	// The service is cached as down but has no incident, e.g. after a failed startup backfill.
+	service := createHealthCheckerTestService(t, db, "https://public.example/health", 1000)
+	checker, sender := newNotificationTestChecker(db)
+
+	recordCheck(t, checker, db, service.ID, "down", "timeout")
+
+	incidents := loadIncidents(t, db, service.ID)
+	if len(incidents) != 1 {
+		t.Fatalf("expected the down check to open an incident, got %d", len(incidents))
+	}
+
+	var alerts []models.Alert
+	if err := db.Where("service_id = ?", service.ID).Find(&alerts).Error; err != nil {
+		t.Fatalf("failed to load alerts: %v", err)
+	}
+	if len(alerts) != 1 || alerts[0].IncidentID == nil || *alerts[0].IncidentID != incidents[0].ID {
+		t.Fatalf("expected one alert linked to incident %d, got %+v", incidents[0].ID, alerts)
+	}
+
+	recordCheck(t, checker, db, service.ID, "online", "")
+	if downtimeCount, recoveries := sender.snapshot(checker); downtimeCount != 1 || len(recoveries) != 1 {
+		t.Fatalf("expected the recovery email to follow a downtime email, got %d downtime and %d recovery", downtimeCount, len(recoveries))
+	}
+}
+
+func TestBackfillContinuesAfterOneServiceFails(t *testing.T) {
+	db := newHealthCheckerTestDB(t)
+	failing := createHealthCheckerTestService(t, db, "https://failing.example/health", 1000)
+	other := models.Service{
+		UserID:        failing.UserID,
+		Name:          "Other Down Service",
+		URL:           "https://other.example/health",
+		CurrentStatus: "down",
+	}
+	if err := db.Create(&other).Error; err != nil {
+		t.Fatalf("failed to create second service: %v", err)
+	}
+
+	// This makes creating an incident fail for the first service only.
+	injected := errors.New("injected failure")
+	if err := db.Callback().Create().Before("gorm:create").Register("fail_one_incident", func(tx *gorm.DB) {
+		if incident, ok := tx.Statement.Dest.(*models.Incident); ok && incident.ServiceID == failing.ID {
+			_ = tx.AddError(injected)
+		}
+	}); err != nil {
+		t.Fatalf("failed to register callback: %v", err)
+	}
+
+	err := BackfillActiveIncidents(db)
+	if !errors.Is(err, injected) {
+		t.Fatalf("expected the injected failure to be reported, got %v", err)
+	}
+	if incidents := loadIncidents(t, db, other.ID); len(incidents) != 1 {
+		t.Fatalf("expected the other down service to still be backfilled, got %d incidents", len(incidents))
+	}
+	if incidents := loadIncidents(t, db, failing.ID); len(incidents) != 0 {
+		t.Fatalf("expected no incident for the failing service, got %d", len(incidents))
 	}
 }

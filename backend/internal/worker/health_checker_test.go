@@ -186,8 +186,8 @@ func createHealthCheckerTestService(t *testing.T, db *gorm.DB, rawURL string, sl
 		ExpectedStatusCode:   http.StatusOK,
 		SlowThresholdMs:      slowThreshold,
 		CheckIntervalSeconds: monitoring.DefaultCheckIntervalSeconds,
-		// Suppress alert/email creation in classification tests; this field is
-		// intentionally overwritten by the health-check result under test.
+		// Starts "down" so tests can check it is overwritten by the health-check result under test.
+		// Alerts follow incidents, not this field; see newIncidentTestService for a healthy start.
 		CurrentStatus: "down",
 	}
 	if err := db.Create(&service).Error; err != nil {

@@ -1,5 +1,4 @@
 import type {
-  IncidentResponse,
   IncidentsResponse,
   IncidentStatusFilter,
   ServiceIncidentsResponse,
@@ -10,10 +9,6 @@ export function getIncidents(status: IncidentStatusFilter = "all", limit = 50) {
   return api.get<IncidentsResponse>("/api/incidents", {
     params: { status, limit },
   });
-}
-
-export function getIncident(id: string | number) {
-  return api.get<IncidentResponse>(`/api/incidents/${id}`);
 }
 
 export function getServiceIncidents(

@@ -97,6 +97,12 @@ func (h *HealthChecker) Start() {
 	// This gives the API server a short moment to fully start before checks begin.
 	time.Sleep(2 * time.Second)
 
+	// This opens incidents for services that were already down before incident tracking started.
+	// It runs here, before the first scan, so it never races the checker and never delays API startup.
+	if err := BackfillActiveIncidents(h.DB); err != nil {
+		log.Println("Failed to backfill some active incidents:", err)
+	}
+
 	// This runs one health check scan immediately after startup.
 	h.runOnce()
 
@@ -314,23 +320,20 @@ func (h *HealthChecker) saveHealthCheck(service models.Service, status string, h
 		}
 		incident = change
 
-		// This links any downtime alert to the incident that is open for this outage.
-		var incidentID *uint
-		if incident.Active != nil {
-			incidentID = &incident.Active.ID
+		// This creates a downtime alert only when this check opened a new incident, so alerts and incidents
+		// always agree on when an outage started and every incident has exactly one downtime alert.
+		if incident.Opened {
+			createdAlert, err := h.createDowntimeAlert(tx, service, healthCheck, errorMessage, incident.Active.ID)
+
+			// This checks whether alert creation failed.
+			if err != nil {
+				// This returns the error so the transaction is rolled back.
+				return err
+			}
+
+			// This stores the alert so an email can be sent after the database transaction commits.
+			downtimeAlert = createdAlert
 		}
-
-		// This creates an alert if the service has just moved into a down state.
-		createdAlert, err := h.createDowntimeAlertIfNeeded(tx, service, status, healthCheck, errorMessage, incidentID)
-
-		// This checks whether alert creation failed.
-		if err != nil {
-			// This returns the error so the transaction is rolled back.
-			return err
-		}
-
-		// This stores the alert so an email can be sent after the database transaction commits.
-		downtimeAlert = createdAlert
 
 		// This updates the current_status field on the monitored service.
 		if err := tx.Model(&models.Service{}).Where("id = ?", service.ID).Update("current_status", status).Error; err != nil {
@@ -378,19 +381,9 @@ func (h *HealthChecker) saveHealthCheck(service models.Service, status string, h
 	log.Printf("Checked service %s: %s", service.Name, status)
 }
 
-// createDowntimeAlertIfNeeded creates an alert when a service changes from not-down to down.
-func (h *HealthChecker) createDowntimeAlertIfNeeded(tx *gorm.DB, service models.Service, status string, healthCheck models.HealthCheck, errorMessage string, incidentID *uint) (*models.Alert, error) {
-	// This checks whether the latest check result is not down.
-	if status != "down" {
-		// This stops because we only create downtime alerts in this first version.
-		return nil, nil
-	}
-
-	// This checks whether the service was already down before this check.
-	if service.CurrentStatus == "down" {
-		// This stops because we do not want duplicate alerts or duplicate emails while the service remains down.
-		return nil, nil
-	}
+// createDowntimeAlert creates the alert for a newly opened incident.
+// Repeated failed checks only update the incident, so they never create duplicate alerts or emails.
+func (h *HealthChecker) createDowntimeAlert(tx *gorm.DB, service models.Service, healthCheck models.HealthCheck, errorMessage string, incidentID uint) (*models.Alert, error) {
 
 	// This creates a default message if the health checker did not provide one.
 	if errorMessage == "" {
@@ -416,7 +409,7 @@ func (h *HealthChecker) createDowntimeAlertIfNeeded(tx *gorm.DB, service models.
 		HealthCheckID: &healthCheck.ID,
 
 		// This links the alert to the incident tracking this outage.
-		IncidentID: incidentID,
+		IncidentID: &incidentID,
 
 		// This stores the alert type.
 		Type: "service_down",

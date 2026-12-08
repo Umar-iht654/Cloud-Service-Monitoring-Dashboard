@@ -45,6 +45,8 @@ export function DashboardPage() {
   const [serviceSummaryErrors, setServiceSummaryErrors] = useState<Record<number, true>>({});
   const [serviceSummaryLoading, setServiceSummaryLoading] = useState<Record<number, true>>({});
   const [activeIncidents, setActiveIncidents] = useState<Incident[]>([]);
+  // Taken from the same response as the list so the card's count and rows always agree.
+  const [activeIncidentCount, setActiveIncidentCount] = useState<number | null>(null);
   const [incidentsReceivedAt, setIncidentsReceivedAt] = useState(() => Date.now());
   const [incidentsError, setIncidentsError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -68,8 +70,9 @@ export function DashboardPage() {
         monitoringReadSource.getDashboardSummary(),
         monitoringReadSource.getServices(),
         // Incident details are supplementary, so a failure here must not hide the dashboard.
-        Promise.allSettled([monitoringReadSource.getIncidents("active", 3)]).then(
-          ([result]) => result,
+        monitoringReadSource.getIncidents("active", 3).then(
+          (response) => ({ ok: true as const, response }),
+          (reason: unknown) => ({ ok: false as const, reason }),
         ),
       ]);
 
@@ -78,12 +81,13 @@ export function DashboardPage() {
 
       setSummary(summaryResponse.summary);
       setServices(nextServices);
-      if (incidentsResult.status === "fulfilled") {
-        setActiveIncidents(incidentsResult.value.incidents);
+      if (incidentsResult.ok) {
+        setActiveIncidents(incidentsResult.response.incidents);
+        setActiveIncidentCount(incidentsResult.response.active_count);
         setIncidentsReceivedAt(Date.now());
         setIncidentsError("");
       } else {
-        // Keep the previous list on a failed refresh so the card does not flicker empty.
+        // Keep the previous list and count on a failed refresh so the card does not flicker empty.
         setIncidentsError(
           getApiErrorMessage(incidentsResult.reason, "Unable to load active incidents."),
         );
@@ -288,7 +292,7 @@ export function DashboardPage() {
           </section>
 
           <ActiveIncidentsCard
-            activeCount={summary?.active_incidents ?? activeIncidents.length}
+            activeCount={activeIncidentCount ?? summary?.active_incidents ?? 0}
             incidents={activeIncidents}
             receivedAt={incidentsReceivedAt}
             error={incidentsError}

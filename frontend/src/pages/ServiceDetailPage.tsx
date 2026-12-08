@@ -148,6 +148,12 @@ export function ServiceDetailPage() {
         setActiveIncidentCount(incidentsResult.value.active_count);
         setIncidentsReceivedAt(Date.now());
       } else {
+        // On a full load (including moving to another service), never keep showing the previous
+        // service's incidents; a silent refresh keeps the current list for continuity.
+        if (!silent) {
+          setIncidents([]);
+          setActiveIncidentCount(0);
+        }
         setIncidentsError(
           getApiErrorMessage(
             incidentsResult.reason,

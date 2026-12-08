@@ -123,17 +123,19 @@ func BackfillActiveIncidents(db *gorm.DB) error {
 		return fmt.Errorf("failed to find down services without incidents: %w", err)
 	}
 
+	// This keeps going after a failure so one problem service does not leave the others untracked.
+	var failures []error
 	for _, service := range services {
 		if err := backfillServiceIncident(db, service); err != nil {
-			return err
+			failures = append(failures, err)
 		}
 	}
 
-	if len(services) > 0 {
-		log.Printf("Backfilled %d active incidents for services that were already down", len(services))
+	if backfilled := len(services) - len(failures); backfilled > 0 {
+		log.Printf("Backfilled %d active incidents for services that were already down", backfilled)
 	}
 
-	return nil
+	return errors.Join(failures...)
 }
 
 // backfillServiceIncident creates one active incident covering the service's current run of failed checks.
