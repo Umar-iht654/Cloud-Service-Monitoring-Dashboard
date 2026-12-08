@@ -1,8 +1,11 @@
 import type { MonitoringReadSource } from "./monitoringReadSource";
+import { buildIncidentTimeline } from "../utils/incidentTimeline";
 import type {
   Alert,
   DashboardSummary,
   HealthCheck,
+  Incident,
+  IncidentStatusFilter,
   OverviewDailyReportPoint,
   OverviewReport,
   OverviewServiceReport,
@@ -608,7 +611,8 @@ const serviceSummaries = new Map<number, ServiceSummary>(
 );
 
 const allTimeReport = reportsByRange["90d"];
-const dashboardSummary: DashboardSummary = {
+// Active incidents are counted later, once the demo incidents have been built.
+const dashboardSummary: Omit<DashboardSummary, "active_incidents"> = {
   total_services: publicServices.length,
   online_services: publicServices.filter(
     (service) => service.current_status === "online",
@@ -711,6 +715,7 @@ const publicAlerts: Alert[] = alertIncidents
       user_id: REPRESENTATIVE_OWNER_ID,
       service_id: service.id,
       health_check_id: healthCheckId,
+      incident_id: publicIncidentId(incident),
       type: "service_down",
       severity: "critical",
       title: `${service.name} is down`,
@@ -723,6 +728,102 @@ const publicAlerts: Alert[] = alertIncidents
     (left, right) =>
       new Date(right.created_at).getTime() - new Date(left.created_at).getTime(),
   );
+
+// Each demo alert marks the first failed check of an outage, so every alert has a matching incident.
+function publicIncidentId(alertIncident: PublicAlertIncident) {
+  return alertIncident.id - 2_000;
+}
+
+// Historical outages fall outside the generated check history, so they use fixed, varied durations.
+const historicalIncidentMinutes = [6, 14, 3, 27, 9, 42, 5, 18, 11, 64, 8, 22] as const;
+
+function buildPublicIncident(alertIncident: PublicAlertIncident): Incident {
+  const service = publicServices.find(
+    (candidate) => candidate.id === alertIncident.serviceId,
+  );
+
+  if (!service) {
+    throw new Error(`Missing service for public incident ${alertIncident.id}`);
+  }
+
+  const base = {
+    id: publicIncidentId(alertIncident),
+    user_id: REPRESENTATIVE_OWNER_ID,
+    service_id: service.id,
+    duration_seconds: 0,
+    service,
+  };
+
+  if (alertIncident.healthCheckIndex !== undefined) {
+    // Walk forward in time (towards index 0) from the first failure until the service recovers,
+    // mirroring how the worker resolves an incident on the first healthy check.
+    const checks = healthChecksByService.get(service.id) ?? [];
+    const firstFailure = checks[alertIncident.healthCheckIndex];
+    if (!firstFailure || firstFailure.status !== "down") {
+      throw new Error(`Public incident ${alertIncident.id} does not start on a failed check`);
+    }
+
+    let latestFailure = firstFailure;
+    let failedCheckCount = 1;
+    let recovery: HealthCheck | undefined;
+    for (let index = alertIncident.healthCheckIndex - 1; index >= 0; index -= 1) {
+      if (checks[index].status !== "down") {
+        recovery = checks[index];
+        break;
+      }
+      latestFailure = checks[index];
+      failedCheckCount += 1;
+    }
+
+    return {
+      ...base,
+      status: recovery ? "resolved" : "active",
+      cause: firstFailure.error_message || alertIncident.reason,
+      last_error: latestFailure.error_message || alertIncident.reason,
+      failed_check_count: failedCheckCount,
+      started_at: firstFailure.checked_at,
+      resolved_at: recovery?.checked_at ?? null,
+      start_health_check_id: firstFailure.id,
+      resolve_health_check_id: recovery?.id ?? null,
+      created_at: firstFailure.checked_at,
+      updated_at: (recovery ?? latestFailure).checked_at,
+    };
+  }
+
+  const { timestamp } = alertTimestamp(alertIncident);
+  const minutes =
+    historicalIncidentMinutes[alertIncident.id % historicalIncidentMinutes.length];
+  const resolvedAt = toIso(new Date(timestamp).getTime() + minutes * MINUTE_MS);
+
+  return {
+    ...base,
+    status: "resolved",
+    cause: alertIncident.reason,
+    last_error: alertIncident.reason,
+    failed_check_count: Math.max(
+      1,
+      Math.ceil((minutes * 60) / service.check_interval_seconds),
+    ),
+    started_at: timestamp,
+    resolved_at: resolvedAt,
+    start_health_check_id: null,
+    resolve_health_check_id: null,
+    created_at: timestamp,
+    updated_at: resolvedAt,
+  };
+}
+
+const publicIncidents: Incident[] = alertIncidents
+  .map(buildPublicIncident)
+  .sort(
+    (left, right) =>
+      new Date(right.started_at).getTime() - new Date(left.started_at).getTime() ||
+      right.id - left.id,
+  );
+
+const activePublicIncidentCount = publicIncidents.filter(
+  (incident) => incident.status === "active",
+).length;
 
 function serviceIdFrom(value: string | number) {
   const serviceId = typeof value === "number" ? value : Number(value);
@@ -752,6 +853,33 @@ const cloneAlert = (alert: Alert): Alert => ({
   ...alert,
   service: alert.service ? cloneService(alert.service) : undefined,
 });
+// Durations are calculated when read, like the API, so active demo incidents keep growing.
+const cloneIncident = (incident: Incident): Incident => {
+  const endMs = incident.resolved_at
+    ? new Date(incident.resolved_at).getTime()
+    : Date.now();
+
+  return {
+    ...incident,
+    duration_seconds: Math.max(
+      0,
+      Math.floor((endMs - new Date(incident.started_at).getTime()) / 1_000),
+    ),
+    service: incident.service ? cloneService(incident.service) : undefined,
+  };
+};
+
+function selectPublicIncidents(
+  incidents: Incident[],
+  status: IncidentStatusFilter | undefined,
+  limit: number,
+) {
+  return incidents
+    .filter((incident) => !status || status === "all" || incident.status === status)
+    .slice(0, limit)
+    .map(cloneIncident);
+}
+
 const cloneReport = (report: OverviewReport): OverviewReport => ({
   ...report,
   services: report.services.map((service) => ({ ...service })),
@@ -761,7 +889,9 @@ const cloneReport = (report: OverviewReport): OverviewReport => ({
 // This source has the same read contract as the API source, without exposing mutations.
 export const publicMonitoringReadSource: MonitoringReadSource = {
   getDashboardSummary() {
-    return Promise.resolve({ summary: { ...dashboardSummary } });
+    return Promise.resolve({
+      summary: { ...dashboardSummary, active_incidents: activePublicIncidentCount },
+    });
   },
   getServices() {
     return Promise.resolve({ services: publicServices.map(cloneService) });
@@ -812,6 +942,44 @@ export const publicMonitoringReadSource: MonitoringReadSource = {
       service_id: service.id,
       alerts,
       returned_count: alerts.length,
+    });
+  },
+  getIncidents(status, limit) {
+    const incidents = selectPublicIncidents(
+      publicIncidents,
+      status,
+      boundedLimit(limit, 50, 200),
+    );
+    return Promise.resolve({
+      incidents,
+      active_count: activePublicIncidentCount,
+      returned_count: incidents.length,
+    });
+  },
+  getIncidentTimeline(range) {
+    // Built from the same demo incidents as the lists, using the same algorithm as the API.
+    return Promise.resolve(
+      buildIncidentTimeline(publicServices, publicIncidents, range, Date.now()),
+    );
+  },
+  getServiceIncidents(id, status, limit) {
+    const service = findPublicService(id);
+    if (!service) return missingService();
+
+    const serviceIncidents = publicIncidents.filter(
+      (incident) => incident.service_id === service.id,
+    );
+    const incidents = selectPublicIncidents(
+      serviceIncidents,
+      status,
+      boundedLimit(limit, 10, 200),
+    );
+    return Promise.resolve({
+      service_id: service.id,
+      incidents,
+      active_count: serviceIncidents.filter((incident) => incident.status === "active")
+        .length,
+      returned_count: incidents.length,
     });
   },
   getOverviewReport(range) {

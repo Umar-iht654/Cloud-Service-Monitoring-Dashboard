@@ -191,6 +191,20 @@ button:disabled,
   animation: live-pulse 2.6s ease-out infinite;
 }
 
+/* Diagonal texture marks ongoing outages so they never rely on colour alone. */
+.incident-timeline-active {
+  background-image: repeating-linear-gradient(
+    135deg,
+    rgb(255 255 255 / 45%) 0 3px,
+    transparent 3px 7px
+  );
+}
+
+.incident-live-dot {
+  box-shadow: 0 0 0 0 rgb(244 63 94 / 45%);
+  animation: incident-pulse 2s ease-out infinite;
+}
+
 .auth-shell {
   background: #030712;
 }
@@ -669,6 +683,11 @@ button:disabled,
 @keyframes brand-breathe {
   0%, 100% { opacity: 0.2; transform: scale(0.92); }
   50% { opacity: 0.7; transform: scale(1.08); }
+}
+
+@keyframes incident-pulse {
+  0% { box-shadow: 0 0 0 0 rgb(244 63 94 / 45%); }
+  70%, 100% { box-shadow: 0 0 0 7px rgb(244 63 94 / 0%); }
 }
 
 @keyframes live-pulse {

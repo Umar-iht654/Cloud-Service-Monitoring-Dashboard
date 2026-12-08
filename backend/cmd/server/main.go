@@ -52,6 +52,9 @@ func main() {
 	// This creates the report handler and gives it database access.
 	reportHandler := handlers.NewReportHandler(db)
 
+	// This creates the incident handler and gives it database access.
+	incidentHandler := handlers.NewIncidentHandler(db)
+
 	// This creates the background health checker and gives it database and email sender access.
 	healthChecker := worker.NewHealthChecker(db, emailSender)
 
@@ -223,6 +226,9 @@ func main() {
 	// This registers the protected route for getting alerts for one service.
 	services.GET("/:id/alerts", alertHandler.GetServiceAlerts)
 
+	// This registers the protected route for getting incidents for one monitored service.
+	services.GET("/:id/incidents", incidentHandler.GetServiceIncidents)
+
 	// This registers the protected route for getting daily report data for one service.
 	services.GET("/:id/reports/daily", reportHandler.GetServiceDailyReport)
 
@@ -255,6 +261,21 @@ func main() {
 
 	// This registers the protected route for getting recent alerts owned by the logged-in user.
 	alerts.GET("", alertHandler.GetAlerts)
+
+	// This creates an incidents route group under /api/incidents.
+	incidents := api.Group("/incidents")
+
+	// This applies JWT authentication middleware to all incident routes.
+	incidents.Use(middleware.AuthMiddleware(cfg.JWTSecret))
+
+	// This registers the protected route for listing the logged-in user's incidents.
+	incidents.GET("", incidentHandler.GetIncidents)
+
+	// This registers the protected route for the per-service outage timeline.
+	incidents.GET("/timeline", incidentHandler.GetIncidentTimeline)
+
+	// This registers the protected route for getting one incident by ID.
+	incidents.GET("/:id", incidentHandler.GetIncident)
 
 	// This starts the backend server using the configured port.
 	router.Run(":" + cfg.Port)

@@ -27,6 +27,7 @@ The project demonstrates practical software engineering across backend developme
 - Dashboard - view uptime, latency, service health and system-wide monitoring statistics.
 - Service Analytics - inspect response-time history, failure counts and uptime percentages.
 - Downtime Alerts - automatically create alerts and send email notifications when services fail.
+- Incident Management - automatically open an incident on the first failed check, track how long the outage lasts and resolve it with a recovery email when the service is healthy again. A per-service timeline shows when each service was down over the last 24 hours or 7 days.
 - Monitoring Reports - analyse 7-day and 30-day uptime, failures, latency and reliability trends.
 - Authentication - JWT authentication, email verification and protected user-owned resources.
 - Cross-device Verification - verify an account from a phone while automatically completing sign-in on the original browser.
@@ -136,10 +137,13 @@ HTTP request + latency measurement
 Online / Slow / Down classification
   |
   v
+Incident tracking (open on failure, resolve on recovery)
+  |
+  v
 PostgreSQL
   |
   v
-Dashboard / Alerts / Reports
+Dashboard / Incidents / Alerts / Reports
 ```
 
 ### Reliability Data

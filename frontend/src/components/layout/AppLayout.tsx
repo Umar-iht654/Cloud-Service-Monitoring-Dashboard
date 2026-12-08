@@ -11,6 +11,7 @@ import {
   AlertIcon,
   CloseIcon,
   GridIcon,
+  IncidentIcon,
   LogOutIcon,
   MenuIcon,
   PlusIcon,
@@ -22,6 +23,12 @@ const navItems = [
     label: "Dashboard",
     icon: GridIcon,
     isActive: (pathname: string) => pathname === "/dashboard",
+  },
+  {
+    to: "/incidents",
+    label: "Incidents",
+    icon: IncidentIcon,
+    isActive: (pathname: string) => pathname === "/incidents",
   },
   {
     to: "/alerts",

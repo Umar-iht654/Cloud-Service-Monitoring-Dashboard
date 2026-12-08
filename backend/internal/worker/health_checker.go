@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/Umar-iht654/Cloud-DevOps-Monitoring-Dashboard/backend/internal/email"
@@ -13,6 +14,16 @@ import (
 	"github.com/Umar-iht654/Cloud-DevOps-Monitoring-Dashboard/backend/internal/monitoring"
 	"gorm.io/gorm"
 )
+
+// NotificationSender sends the emails triggered by health check results.
+// *email.Sender satisfies it, and tests can replace it with a fake.
+type NotificationSender interface {
+	// SendDowntimeAlertEmail notifies the owner that a service has gone down.
+	SendDowntimeAlertEmail(toEmail string, serviceName string, serviceURL string, failureReason string, alertTime time.Time) error
+
+	// SendRecoveryEmail notifies the owner that a service has recovered and how long it was down.
+	SendRecoveryEmail(toEmail string, serviceName string, serviceURL string, startedAt time.Time, resolvedAt time.Time) error
+}
 
 // HealthChecker stores everything needed to run background service checks.
 type HealthChecker struct {
@@ -25,14 +36,17 @@ type HealthChecker struct {
 	// ScanInterval controls how often the worker scans the database for services that need checking.
 	ScanInterval time.Duration
 
-	// EmailSender sends downtime email notifications.
-	EmailSender *email.Sender
+	// EmailSender sends downtime and recovery email notifications.
+	EmailSender NotificationSender
+
+	// notifications tracks in-flight notification goroutines so they can be waited for.
+	notifications sync.WaitGroup
 }
 
 // NewHealthChecker creates a new background health checker.
 func NewHealthChecker(db *gorm.DB, emailSender *email.Sender) *HealthChecker {
 	// This returns a HealthChecker with database access, an HTTP client and a scan interval.
-	return &HealthChecker{
+	checker := &HealthChecker{
 		// This stores the database connection inside the health checker.
 		DB: db,
 
@@ -41,10 +55,38 @@ func NewHealthChecker(db *gorm.DB, emailSender *email.Sender) *HealthChecker {
 
 		// This makes the worker scan for due services every 10 seconds.
 		ScanInterval: 10 * time.Second,
-
-		// This stores the email sender used for downtime notifications.
-		EmailSender: emailSender,
 	}
+
+	// This only stores a real sender, because a nil *email.Sender inside the interface would not compare equal to nil.
+	if emailSender != nil {
+		checker.EmailSender = emailSender
+	}
+
+	return checker
+}
+
+// runNotification runs a notification in the background, recovering from panics and tracking it for waitForNotifications.
+func (h *HealthChecker) runNotification(kind string, serviceName string, send func()) {
+	h.notifications.Add(1)
+
+	// This starts email sending in a separate goroutine so SMTP network I/O cannot block service checks.
+	go func() {
+		defer h.notifications.Done()
+
+		// This prevents an unexpected email panic from crashing the background worker.
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				log.Printf("Recovered from %s email panic for service %s: %v", kind, serviceName, recovered)
+			}
+		}()
+
+		send()
+	}()
+}
+
+// waitForNotifications blocks until every notification started so far has finished.
+func (h *HealthChecker) waitForNotifications() {
+	h.notifications.Wait()
 }
 
 // Start begins the background health checking loop.
@@ -54,6 +96,12 @@ func (h *HealthChecker) Start() {
 
 	// This gives the API server a short moment to fully start before checks begin.
 	time.Sleep(2 * time.Second)
+
+	// This opens incidents for services that were already down before incident tracking started.
+	// It runs here, before the first scan, so it never races the checker and never delays API startup.
+	if err := BackfillActiveIncidents(h.DB); err != nil {
+		log.Println("Failed to backfill some active incidents:", err)
+	}
 
 	// This runs one health check scan immediately after startup.
 	h.runOnce()
@@ -253,7 +301,10 @@ func (h *HealthChecker) saveHealthCheck(service models.Service, status string, h
 	// This stores the downtime alert if one is created during the transaction.
 	var downtimeAlert *models.Alert
 
-	// This runs the health check save, alert creation and service status update as one database transaction.
+	// This stores what happened to the service's incident so notifications can be sent after commit.
+	var incident incidentChange
+
+	// This runs the health check save, incident tracking, alert creation and service status update as one database transaction.
 	err := h.DB.Transaction(func(tx *gorm.DB) error {
 		// This inserts the health check record into the health_checks table.
 		if err := tx.Create(&healthCheck).Error; err != nil {
@@ -261,17 +312,28 @@ func (h *HealthChecker) saveHealthCheck(service models.Service, status string, h
 			return fmt.Errorf("failed to save health check: %w", err)
 		}
 
-		// This creates an alert if the service has just moved into a down state.
-		createdAlert, err := h.createDowntimeAlertIfNeeded(tx, service, status, healthCheck, errorMessage)
-
-		// This checks whether alert creation failed.
+		// This opens, updates or resolves the service's incident based on this check.
+		change, err := syncIncident(tx, service, healthCheck)
 		if err != nil {
 			// This returns the error so the transaction is rolled back.
 			return err
 		}
+		incident = change
 
-		// This stores the alert so an email can be sent after the database transaction commits.
-		downtimeAlert = createdAlert
+		// This creates a downtime alert only when this check opened a new incident, so alerts and incidents
+		// always agree on when an outage started and every incident has exactly one downtime alert.
+		if incident.Opened {
+			createdAlert, err := h.createDowntimeAlert(tx, service, healthCheck, errorMessage, incident.Active.ID)
+
+			// This checks whether alert creation failed.
+			if err != nil {
+				// This returns the error so the transaction is rolled back.
+				return err
+			}
+
+			// This stores the alert so an email can be sent after the database transaction commits.
+			downtimeAlert = createdAlert
+		}
 
 		// This updates the current_status field on the monitored service.
 		if err := tx.Model(&models.Service{}).Where("id = ?", service.ID).Update("current_status", status).Error; err != nil {
@@ -298,6 +360,12 @@ func (h *HealthChecker) saveHealthCheck(service models.Service, status string, h
 		h.sendDowntimeEmailAsync(service, *downtimeAlert, errorMessage)
 	}
 
+	// This sends a recovery email only after the incident has been safely marked as resolved.
+	if incident.Resolved != nil {
+		// This sends the email asynchronously so SMTP delays do not block the health-check loop.
+		h.sendRecoveryEmailAsync(service, *incident.Resolved)
+	}
+
 	// This starts with a zero duration in case the response time is missing.
 	healthCheckDuration := time.Duration(0)
 
@@ -313,19 +381,9 @@ func (h *HealthChecker) saveHealthCheck(service models.Service, status string, h
 	log.Printf("Checked service %s: %s", service.Name, status)
 }
 
-// createDowntimeAlertIfNeeded creates an alert when a service changes from not-down to down.
-func (h *HealthChecker) createDowntimeAlertIfNeeded(tx *gorm.DB, service models.Service, status string, healthCheck models.HealthCheck, errorMessage string) (*models.Alert, error) {
-	// This checks whether the latest check result is not down.
-	if status != "down" {
-		// This stops because we only create downtime alerts in this first version.
-		return nil, nil
-	}
-
-	// This checks whether the service was already down before this check.
-	if service.CurrentStatus == "down" {
-		// This stops because we do not want duplicate alerts or duplicate emails while the service remains down.
-		return nil, nil
-	}
+// createDowntimeAlert creates the alert for a newly opened incident.
+// Repeated failed checks only update the incident, so they never create duplicate alerts or emails.
+func (h *HealthChecker) createDowntimeAlert(tx *gorm.DB, service models.Service, healthCheck models.HealthCheck, errorMessage string, incidentID uint) (*models.Alert, error) {
 
 	// This creates a default message if the health checker did not provide one.
 	if errorMessage == "" {
@@ -349,6 +407,9 @@ func (h *HealthChecker) createDowntimeAlertIfNeeded(tx *gorm.DB, service models.
 
 		// This links the alert to the health check that triggered it.
 		HealthCheckID: &healthCheck.ID,
+
+		// This links the alert to the incident tracking this outage.
+		IncidentID: &incidentID,
 
 		// This stores the alert type.
 		Type: "service_down",
@@ -378,20 +439,10 @@ func (h *HealthChecker) createDowntimeAlertIfNeeded(tx *gorm.DB, service models.
 
 // sendDowntimeEmailAsync sends a downtime notification without blocking the health-check loop.
 func (h *HealthChecker) sendDowntimeEmailAsync(service models.Service, alert models.Alert, errorMessage string) {
-	// This starts email sending in a separate goroutine so SMTP network I/O cannot block service checks.
-	go func() {
-		// This prevents an unexpected email panic from crashing the background worker.
-		defer func() {
-			// This checks whether the goroutine panicked.
-			if recovered := recover(); recovered != nil {
-				// This logs the panic instead of letting it crash the application.
-				log.Printf("Recovered from downtime email panic for service %s: %v", service.Name, recovered)
-			}
-		}()
-
+	h.runNotification("downtime", service.Name, func() {
 		// This sends or safely skips the downtime email.
 		h.sendDowntimeEmail(service, alert, errorMessage)
-	}()
+	})
 }
 
 // sendDowntimeEmail sends a downtime notification to the service owner.
@@ -434,4 +485,46 @@ func (h *HealthChecker) sendDowntimeEmail(service models.Service, alert models.A
 
 	// This logs that the downtime email was handled.
 	log.Printf("Downtime email handled for service %s", service.Name)
+}
+
+// sendRecoveryEmailAsync sends a recovery notification without blocking the health-check loop.
+func (h *HealthChecker) sendRecoveryEmailAsync(service models.Service, incident models.Incident) {
+	h.runNotification("recovery", service.Name, func() {
+		// This sends or safely skips the recovery email.
+		h.sendRecoveryEmail(service, incident)
+	})
+}
+
+// sendRecoveryEmail tells the service owner that an incident has been resolved and how long it lasted.
+func (h *HealthChecker) sendRecoveryEmail(service models.Service, incident models.Incident) {
+	// This skips the email when no sender has been configured, such as in tests.
+	if h.EmailSender == nil {
+		log.Printf("Skipped recovery email for service %s because email sender is not configured", service.Name)
+		return
+	}
+
+	// This guards against being called with an incident that has not been resolved.
+	if incident.ResolvedAt == nil {
+		return
+	}
+
+	// This loads the service owner so the email can be addressed to them.
+	var user models.User
+	if err := h.DB.First(&user, service.UserID).Error; err != nil {
+		log.Printf("Failed to load user %d for recovery email: %v", service.UserID, err)
+		return
+	}
+
+	if err := h.EmailSender.SendRecoveryEmail(
+		user.Email,
+		service.Name,
+		service.URL,
+		incident.StartedAt,
+		*incident.ResolvedAt,
+	); err != nil {
+		log.Printf("Failed to send recovery email for service %s to user %d: %v", service.Name, service.UserID, err)
+		return
+	}
+
+	log.Printf("Recovery email handled for service %s", service.Name)
 }

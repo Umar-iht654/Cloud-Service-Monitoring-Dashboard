@@ -1,14 +1,20 @@
 import * as alertsApi from "../api/alerts";
 import * as dashboardApi from "../api/dashboard";
+import * as incidentsApi from "../api/incidents";
 import * as reportsApi from "../api/reports";
 import * as servicesApi from "../api/services";
 import type {
   AlertsResponse,
   DashboardResponse,
   HealthChecksResponse,
+  IncidentsResponse,
+  IncidentStatusFilter,
+  IncidentTimelineRange,
+  IncidentTimelineResponse,
   OverviewReportResponse,
   ReportRange,
   ServiceAlertsResponse,
+  ServiceIncidentsResponse,
   ServiceResponse,
   ServicesResponse,
   ServiceSummaryResponse,
@@ -28,6 +34,16 @@ export interface MonitoringReadSource {
     id: string | number,
     limit?: number,
   ) => Promise<ServiceAlertsResponse>;
+  getIncidents: (
+    status?: IncidentStatusFilter,
+    limit?: number,
+  ) => Promise<IncidentsResponse>;
+  getIncidentTimeline: (range: IncidentTimelineRange) => Promise<IncidentTimelineResponse>;
+  getServiceIncidents: (
+    id: string | number,
+    status?: IncidentStatusFilter,
+    limit?: number,
+  ) => Promise<ServiceIncidentsResponse>;
   getOverviewReport: (range: ReportRange) => Promise<OverviewReportResponse>;
 }
 
@@ -59,6 +75,18 @@ export const authenticatedMonitoringReadSource: MonitoringReadSource = {
   },
   async getServiceAlerts(id, limit) {
     const { data } = await alertsApi.getServiceAlerts(id, limit);
+    return data;
+  },
+  async getIncidents(status, limit) {
+    const { data } = await incidentsApi.getIncidents(status, limit);
+    return data;
+  },
+  async getIncidentTimeline(range) {
+    const { data } = await incidentsApi.getIncidentTimeline(range);
+    return data;
+  },
+  async getServiceIncidents(id, status, limit) {
+    const { data } = await incidentsApi.getServiceIncidents(id, status, limit);
     return data;
   },
   async getOverviewReport(range) {

@@ -97,6 +97,21 @@ func (c *HealthCheckRetentionCleaner) RunOnce() {
 			return fmt.Errorf("failed to unlink old health checks from alerts: %w", err)
 		}
 
+		// This removes old health-check references from incidents so incident history is kept.
+		// UpdateColumn leaves updated_at alone, because unlinking a check is not a change to the incident.
+		if err := tx.Model(&models.Incident{}).
+			Where("start_health_check_id IN (?)", oldHealthChecks).
+			UpdateColumn("start_health_check_id", nil).Error; err != nil {
+			// This returns the error so the transaction rolls back.
+			return fmt.Errorf("failed to unlink old start health checks from incidents: %w", err)
+		}
+		if err := tx.Model(&models.Incident{}).
+			Where("resolve_health_check_id IN (?)", oldHealthChecks).
+			UpdateColumn("resolve_health_check_id", nil).Error; err != nil {
+			// This returns the error so the transaction rolls back.
+			return fmt.Errorf("failed to unlink old resolve health checks from incidents: %w", err)
+		}
+
 		// This deletes old raw health-check rows.
 		result := tx.Where("checked_at < ?", cutoffTime).Delete(&models.HealthCheck{})
 

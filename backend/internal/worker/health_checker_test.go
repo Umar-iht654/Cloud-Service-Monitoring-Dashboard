@@ -149,7 +149,7 @@ func newHealthCheckerTestDB(t *testing.T) *gorm.DB {
 		t.Fatalf("failed to open test database: %v", err)
 	}
 
-	if err := db.AutoMigrate(&models.User{}, &models.Service{}, &models.HealthCheck{}, &models.Alert{}); err != nil {
+	if err := db.AutoMigrate(&models.User{}, &models.Service{}, &models.HealthCheck{}, &models.Incident{}, &models.Alert{}); err != nil {
 		t.Fatalf("failed to migrate test database: %v", err)
 	}
 
@@ -186,8 +186,8 @@ func createHealthCheckerTestService(t *testing.T, db *gorm.DB, rawURL string, sl
 		ExpectedStatusCode:   http.StatusOK,
 		SlowThresholdMs:      slowThreshold,
 		CheckIntervalSeconds: monitoring.DefaultCheckIntervalSeconds,
-		// Suppress alert/email creation in classification tests; this field is
-		// intentionally overwritten by the health-check result under test.
+		// Starts "down" so tests can check it is overwritten by the health-check result under test.
+		// Alerts follow incidents, not this field; see newIncidentTestService for a healthy start.
 		CurrentStatus: "down",
 	}
 	if err := db.Create(&service).Error; err != nil {

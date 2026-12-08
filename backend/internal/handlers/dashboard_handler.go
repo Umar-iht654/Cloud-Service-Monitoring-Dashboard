@@ -33,6 +33,9 @@ type DashboardSummaryResponse struct {
 	// UnknownServices stores the number of services that have not been checked yet.
 	UnknownServices int64 `json:"unknown_services"`
 
+	// ActiveIncidents stores the number of incidents that are still open across the user's services.
+	ActiveIncidents int64 `json:"active_incidents"`
+
 	// TotalChecks stores the total number of health checks across the user's services.
 	TotalChecks int64 `json:"total_checks"`
 
@@ -146,6 +149,20 @@ func (h *DashboardHandler) GetSummary(c *gin.Context) {
 		return
 	}
 
+	// This creates a variable to store the number of active incidents.
+	var activeIncidents int64
+
+	// This counts incidents owned by the user that have not been resolved yet.
+	if err := h.DB.Model(&models.Incident{}).Where("user_id = ? AND status = ?", userID, models.IncidentStatusActive).Count(&activeIncidents).Error; err != nil {
+		// This returns a 500 response if the active incident count failed.
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"message": "Failed to calculate active incidents",
+		})
+
+		// This stops the handler because the summary cannot be calculated safely.
+		return
+	}
+
 	// This creates a variable to store the total number of health checks.
 	var totalChecks int64
 
@@ -253,6 +270,7 @@ func (h *DashboardHandler) GetSummary(c *gin.Context) {
 		SlowServices:            slowServices,
 		DownServices:            downServices,
 		UnknownServices:         unknownServices,
+		ActiveIncidents:         activeIncidents,
 		TotalChecks:             totalChecks,
 		SuccessfulChecks:        successfulChecks,
 		FailedChecks:            failedChecks,

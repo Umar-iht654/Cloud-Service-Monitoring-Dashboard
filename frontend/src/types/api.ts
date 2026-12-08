@@ -43,11 +43,35 @@ export interface Alert {
   user_id: number;
   service_id: number;
   health_check_id?: number | null;
+  incident_id?: number | null;
   type: string;
   severity: string;
   title: string;
   message: string;
   created_at: string;
+  service?: Service;
+}
+
+export type IncidentStatus = "active" | "resolved";
+
+export interface Incident {
+  id: number;
+  user_id: number;
+  service_id: number;
+  status: IncidentStatus;
+  /** Failure reason from the check that opened the incident. */
+  cause: string;
+  /** Failure reason from the most recent failed check. */
+  last_error: string;
+  failed_check_count: number;
+  started_at: string;
+  resolved_at: string | null;
+  start_health_check_id?: number | null;
+  resolve_health_check_id?: number | null;
+  /** Calculated by the server when the response was produced; active incidents keep growing after that. */
+  duration_seconds: number;
+  created_at: string;
+  updated_at: string;
   service?: Service;
 }
 
@@ -57,6 +81,7 @@ export interface DashboardSummary {
   slow_services: number;
   down_services: number;
   unknown_services: number;
+  active_incidents: number;
   total_checks: number;
   successful_checks: number;
   failed_checks: number;
@@ -146,6 +171,54 @@ export interface AlertsResponse {
 
 export interface ServiceAlertsResponse extends AlertsResponse {
   service_id: number;
+}
+
+export type IncidentStatusFilter = IncidentStatus | "all";
+
+export interface IncidentsResponse {
+  incidents: Incident[];
+  active_count: number;
+  returned_count: number;
+}
+
+export interface ServiceIncidentsResponse extends IncidentsResponse {
+  service_id: number;
+}
+
+export type IncidentTimelineRange = "24h" | "7d";
+
+/**
+ * One bar on the incident timeline. It can cover several incidents that are too close together to
+ * tell apart on screen; `downtime_seconds` is always the sum of those incidents, never the bar's length.
+ */
+export interface IncidentTimelineSegment {
+  start: string;
+  end: string;
+  incident_count: number;
+  downtime_seconds: number;
+  active: boolean;
+  /** Present only when the segment covers a single incident. */
+  cause?: string;
+}
+
+export interface IncidentTimelineServiceRow {
+  service_id: number;
+  service_name: string;
+  has_active: boolean;
+  /** Exact totals over every incident in the window. */
+  incident_count: number;
+  downtime_seconds: number;
+  segments: IncidentTimelineSegment[];
+}
+
+export interface IncidentTimelineResponse {
+  range: IncidentTimelineRange;
+  window_start: string;
+  window_end: string;
+  merge_gap_seconds: number;
+  incident_count: number;
+  downtime_seconds: number;
+  services: IncidentTimelineServiceRow[];
 }
 
 export type ReportRange = "7d" | "30d" | "90d";
