@@ -185,6 +185,42 @@ export interface ServiceIncidentsResponse extends IncidentsResponse {
   service_id: number;
 }
 
+export type IncidentTimelineRange = "24h" | "7d";
+
+/**
+ * One bar on the incident timeline. It can cover several incidents that are too close together to
+ * tell apart on screen; `downtime_seconds` is always the sum of those incidents, never the bar's length.
+ */
+export interface IncidentTimelineSegment {
+  start: string;
+  end: string;
+  incident_count: number;
+  downtime_seconds: number;
+  active: boolean;
+  /** Present only when the segment covers a single incident. */
+  cause?: string;
+}
+
+export interface IncidentTimelineServiceRow {
+  service_id: number;
+  service_name: string;
+  has_active: boolean;
+  /** Exact totals over every incident in the window. */
+  incident_count: number;
+  downtime_seconds: number;
+  segments: IncidentTimelineSegment[];
+}
+
+export interface IncidentTimelineResponse {
+  range: IncidentTimelineRange;
+  window_start: string;
+  window_end: string;
+  merge_gap_seconds: number;
+  incident_count: number;
+  downtime_seconds: number;
+  services: IncidentTimelineServiceRow[];
+}
+
 export type ReportRange = "7d" | "30d" | "90d";
 
 export interface OverviewServiceReport {

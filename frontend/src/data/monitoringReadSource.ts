@@ -9,6 +9,8 @@ import type {
   HealthChecksResponse,
   IncidentsResponse,
   IncidentStatusFilter,
+  IncidentTimelineRange,
+  IncidentTimelineResponse,
   OverviewReportResponse,
   ReportRange,
   ServiceAlertsResponse,
@@ -36,6 +38,7 @@ export interface MonitoringReadSource {
     status?: IncidentStatusFilter,
     limit?: number,
   ) => Promise<IncidentsResponse>;
+  getIncidentTimeline: (range: IncidentTimelineRange) => Promise<IncidentTimelineResponse>;
   getServiceIncidents: (
     id: string | number,
     status?: IncidentStatusFilter,
@@ -76,6 +79,10 @@ export const authenticatedMonitoringReadSource: MonitoringReadSource = {
   },
   async getIncidents(status, limit) {
     const { data } = await incidentsApi.getIncidents(status, limit);
+    return data;
+  },
+  async getIncidentTimeline(range) {
+    const { data } = await incidentsApi.getIncidentTimeline(range);
     return data;
   },
   async getServiceIncidents(id, status, limit) {

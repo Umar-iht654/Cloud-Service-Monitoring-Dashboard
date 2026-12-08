@@ -271,6 +271,9 @@ func main() {
 	// This registers the protected route for listing the logged-in user's incidents.
 	incidents.GET("", incidentHandler.GetIncidents)
 
+	// This registers the protected route for the per-service outage timeline.
+	incidents.GET("/timeline", incidentHandler.GetIncidentTimeline)
+
 	// This registers the protected route for getting one incident by ID.
 	incidents.GET("/:id", incidentHandler.GetIncident)
 

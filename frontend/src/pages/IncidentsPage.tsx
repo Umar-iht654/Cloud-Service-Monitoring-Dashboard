@@ -2,12 +2,17 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getApiErrorMessage } from "../api/client";
 import { SampleDataBadge } from "../components/auth/DemoWorkspace";
 import { IncidentList } from "../components/incidents/IncidentList";
+import { IncidentTimeline } from "../components/incidents/IncidentTimeline";
 import { IncidentsPageSkeleton } from "../components/incidents/IncidentsPageSkeleton";
 import { ErrorState } from "../components/ui/ErrorState";
 import { ActivityIcon, CheckIcon, IncidentIcon, RefreshIcon } from "../components/ui/Icons";
 import { useAuth } from "../context/AuthContext";
 import { useMonitoringReadSource } from "../hooks/useMonitoringReadSource";
-import type { Incident } from "../types/api";
+import type {
+  Incident,
+  IncidentTimelineRange,
+  IncidentTimelineResponse,
+} from "../types/api";
 import { formatDateTime, formatDuration } from "../utils/formatters";
 import { medianResolvedDurationSeconds } from "../utils/incidents";
 
@@ -19,6 +24,13 @@ export function IncidentsPage() {
   const [activeIncidents, setActiveIncidents] = useState<Incident[]>([]);
   const [resolvedIncidents, setResolvedIncidents] = useState<Incident[]>([]);
   const [activeCount, setActiveCount] = useState(0);
+  const [timelineRange, setTimelineRange] = useState<IncidentTimelineRange>("24h");
+  const [timeline, setTimeline] = useState<IncidentTimelineResponse | null>(null);
+  const [timelineLoading, setTimelineLoading] = useState(false);
+  const [timelineError, setTimelineError] = useState("");
+  // The interval refresh reads the current range from here, so changing it does not restart polling.
+  const timelineRangeRef = useRef<IncidentTimelineRange>("24h");
+  const timelineRequest = useRef(0);
   const [receivedAt, setReceivedAt] = useState(() => Date.now());
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -27,8 +39,34 @@ export function IncidentsPage() {
   const [refreshError, setRefreshError] = useState("");
   const requestVersion = useRef(0);
 
+  // The timeline loads separately, so a slow or failed timeline never holds up or hides the lists.
+  const loadTimeline = useCallback(async (range: IncidentTimelineRange) => {
+    const currentRequest = ++timelineRequest.current;
+    setTimelineLoading(true);
+
+    try {
+      const response = await monitoringReadSource.getIncidentTimeline(range);
+      if (currentRequest !== timelineRequest.current) return;
+      setTimeline(response);
+      setTimelineError("");
+    } catch (requestError) {
+      if (currentRequest !== timelineRequest.current) return;
+      // The previous timeline stays on screen with this notice.
+      setTimelineError(getApiErrorMessage(requestError, "Unable to load the incident timeline."));
+    } finally {
+      if (currentRequest === timelineRequest.current) setTimelineLoading(false);
+    }
+  }, [monitoringReadSource]);
+
+  const changeTimelineRange = (range: IncidentTimelineRange) => {
+    timelineRangeRef.current = range;
+    setTimelineRange(range);
+    void loadTimeline(range);
+  };
+
   const loadIncidents = useCallback(async (silent = false) => {
     const currentRequest = ++requestVersion.current;
+    void loadTimeline(timelineRangeRef.current);
     if (silent) {
       setRefreshing(true);
       setRefreshError("");
@@ -62,7 +100,7 @@ export function IncidentsPage() {
         setRefreshing(false);
       }
     }
-  }, [monitoringReadSource]);
+  }, [loadTimeline, monitoringReadSource]);
 
   useEffect(() => {
     void loadIncidents();
@@ -70,6 +108,7 @@ export function IncidentsPage() {
     return () => {
       window.clearInterval(interval);
       requestVersion.current += 1;
+      timelineRequest.current += 1;
     };
   }, [loadIncidents]);
 
@@ -179,6 +218,15 @@ export function IncidentsPage() {
           </p>
         </article>
       </section>
+
+      <IncidentTimeline
+        timeline={timeline}
+        range={timelineRange}
+        onRangeChange={changeTimelineRange}
+        // Only dim while switching range; routine refreshes update in place.
+        loading={timelineLoading && timeline?.range !== timelineRange}
+        error={timelineError}
+      />
 
       <section className="premium-panel mt-5 rounded-3xl p-5 sm:p-6" aria-labelledby="active-incidents-title">
         <div className="mb-5 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">

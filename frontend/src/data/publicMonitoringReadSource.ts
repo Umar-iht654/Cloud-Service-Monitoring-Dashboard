@@ -1,4 +1,5 @@
 import type { MonitoringReadSource } from "./monitoringReadSource";
+import { buildIncidentTimeline } from "../utils/incidentTimeline";
 import type {
   Alert,
   DashboardSummary,
@@ -954,6 +955,12 @@ export const publicMonitoringReadSource: MonitoringReadSource = {
       active_count: activePublicIncidentCount,
       returned_count: incidents.length,
     });
+  },
+  getIncidentTimeline(range) {
+    // Built from the same demo incidents as the lists, using the same algorithm as the API.
+    return Promise.resolve(
+      buildIncidentTimeline(publicServices, publicIncidents, range, Date.now()),
+    );
   },
   getServiceIncidents(id, status, limit) {
     const service = findPublicService(id);
